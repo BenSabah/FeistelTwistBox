@@ -31,8 +31,7 @@ class GuiUtils {
 	 */
 	static File fileSelector() {
 		JFileChooser fc = new JFileChooser();
-		fc.showOpenDialog(null);
-		return fc.getSelectedFile();
+		return fc.showOpenDialog(null) == JFileChooser.APPROVE_OPTION ? fc.getSelectedFile() : null;
 	}
 
 	/**
@@ -43,7 +42,7 @@ class GuiUtils {
 	 */
 	static void setWinSevenStyle() throws GuiException {
 		try {
-			UIManager.setLookAndFeel("com.sun.java.swing.plaf.windows.WindowsLookAndFeel");
+			UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
 		} catch (Exception e) {
 			throw new GuiException();
 		}
@@ -63,7 +62,7 @@ class GuiUtils {
 	 * 
 	 * @return The height of the working screen.
 	 */
-	static int getsScreenHeight() {
+	static int getScreenHeight() {
 		return java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().height;
 	}
 
@@ -71,15 +70,18 @@ class GuiUtils {
 	 * Handle all pop-up messages.
 	 */
 	static class PopUpMessages {
-		static final int EMPTY = -1;
+		static java.awt.Component dialogParent;
 		static final int FAIL = 0;
 		static final int SUCCESS = 1;
 		static final int ERROR = 2;
-		static final int QUESTION = 3;
 
 		private static void rawMsg(String msg, String title, int type) {
-			java.awt.Toolkit.getDefaultToolkit().beep();
-			JOptionPane.showMessageDialog(null, msg, title, type);
+			Toolkit.getDefaultToolkit().beep();
+			JOptionPane.showMessageDialog(dialogParent, msg, title, type);
+		}
+
+		private static void statusMsg(boolean ok, String title, String okMsg, String failMsg) {
+			rawMsg(ok ? okMsg : failMsg, title, ok ? SUCCESS : FAIL);
 		}
 
 		static void errorMsg(String msg) {
@@ -87,18 +89,15 @@ class GuiUtils {
 		}
 
 		static void encMsg(boolean isSuccessful) {
-			String msg = (isSuccessful) ? "Encrypted successfully." : "Encryption failed.";
-			rawMsg(msg, "Encryption:", (isSuccessful) ? SUCCESS : FAIL);
+			statusMsg(isSuccessful, "Encryption:", "Encrypted successfully.", "Encryption failed.");
 		}
 
 		static void decMsg(boolean isSuccessful) {
-			String msg = (isSuccessful) ? "Decrypted successfully." : "Decryption failed.";
-			rawMsg(msg, "Decryption:", (isSuccessful) ? SUCCESS : FAIL);
+			statusMsg(isSuccessful, "Decryption:", "Decrypted successfully.", "Decryption failed.");
 		}
 
 		static void verifyMsg(boolean isSuccessful) {
-			String msg = (isSuccessful) ? "Verification Passed." : "Verification failed.";
-			rawMsg(msg, "Verification:", (isSuccessful) ? SUCCESS : FAIL);
+			statusMsg(isSuccessful, "Verification:", "Verification Passed.", "Verification failed.");
 		}
 	}
 
@@ -139,18 +138,15 @@ class GuiUtils {
 		 * 
 		 */
 		public String getClipboardContents() throws GuiException {
-			String result = "";
-			Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
-			Transferable contents = clipboard.getContents(null);
-			boolean hasTransferableText = (contents != null) && contents.isDataFlavorSupported(DataFlavor.stringFlavor);
-			if (hasTransferableText) {
+			Transferable contents = Toolkit.getDefaultToolkit().getSystemClipboard().getContents(null);
+			if (contents != null && contents.isDataFlavorSupported(DataFlavor.stringFlavor)) {
 				try {
-					result = (String) contents.getTransferData(DataFlavor.stringFlavor);
+					return (String) contents.getTransferData(DataFlavor.stringFlavor);
 				} catch (UnsupportedFlavorException | IOException e) {
 					throw new GuiException();
 				}
 			}
-			return result;
+			return "";
 		}
 	}
 }
