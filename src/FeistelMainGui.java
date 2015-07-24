@@ -1,537 +1,373 @@
 import java.util.Base64;
-import java.util.Random;
+import java.util.Collections;
 import java.util.LinkedList;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Paths;
 
 import java.io.File;
-import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.io.FileNotFoundException;
+import java.io.IOException;
 
-import java.awt.Font;
 import java.awt.Color;
-import java.awt.Insets;
-import java.awt.Dimension;
-import java.awt.event.KeyEvent;
-import java.awt.event.ActionEvent;
-import java.awt.event.KeyListener;
-import java.awt.event.ComponentEvent;
-import java.awt.event.ActionListener;
 import java.awt.ComponentOrientation;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.Insets;
 import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.KeyListener;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 
+import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.JPanel;
-import javax.swing.JButton;
-import javax.swing.JTextArea;
-import javax.swing.JComponent;
-import javax.swing.JTextField;
 import javax.swing.JScrollPane;
-import javax.swing.border.LineBorder;
-import javax.swing.border.EmptyBorder;
-import javax.swing.event.DocumentEvent;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
 import javax.swing.border.CompoundBorder;
+import javax.swing.border.EmptyBorder;
+import javax.swing.border.LineBorder;
+import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.text.AbstractDocument;
+import javax.swing.text.AttributeSet;
 import javax.swing.text.BadLocationException;
+import javax.swing.text.DocumentFilter;
 
 /**
  * The main class that runs and handles the Feistel algorithm class.
- * 
+ *
  * Happy cow says: "Muuuuuuu.."
- * 
+ *
  * @author Ben Sabah.
  */
-
 public class FeistelMainGui extends JFrame {
 	private static final long serialVersionUID = -5259343195128817704L;
-	static Random rnd;
-	static JPanel panel = new JPanel();
-	static GuiUtils.ClipboardHandler clipboard;
 
-	// ViewA GUI Components
-	static JButton plainTextButton;
-	static JButton cipherTextButton;
-	static JButton keyButton;
-	static JButton encryptButton;
-	static JButton decryptButton;
-	static JButton verifyButton;
-	static JTextField plainTextField;
-	static JTextField cipherTextField;
-	static JTextField keyField;
-	static Dimension viewASize = new Dimension(435, 235);
+	// Layout constants for pixel-accurate alignment and resizing.
+	private static final int PAD = 10;
+	private static final int GAP = 8;
+	private static final int SWITCHER_HEIGHT = 28;
+	private static final int ROW_HEIGHT = 28;
+	private static final int FILE_LABEL_WIDTH = 140;
+	private static final int LIVE_LABEL_WIDTH = 92;
+	private static final Dimension WINDOW_SIZE = new Dimension(450, 300);
 
-	// ViewB GUI components.
-	static JButton OTFplainTextButton;
-	static JButton OTFcipherTextButton;
-	static JButton OTFkeyButton;
-	static JTextArea OTFPlainText;
-	static JTextField OTFCipherText;
-	static JTextField OTFKeyText;
-	static JScrollPane OTFPlainTextFrame;
-	static Dimension viewBSize = new Dimension(445, 245);
+	private final Random rnd = new Random();
+	private final GuiUtils.ClipboardHandler clipboard = new GuiUtils.ClipboardHandler();
+	private final JPanel panel;
 
-	// The fields for the view switching setting.
-	static boolean isViewA = false;
-	static JButton viewSwitcherButton;
-	static LinkedList<JComponent> viewA = new LinkedList<JComponent>();
-	static LinkedList<JComponent> viewB = new LinkedList<JComponent>();
+	// Background single-thread executor for off-EDT live encryption.
+	private final ExecutorService liveExecutor = Executors.newSingleThreadExecutor(r -> {
+		Thread t = new Thread(r, "feistel-live-crypto");
+		t.setDaemon(true);
+		return t;
+	});
+	private final AtomicLong liveSequence = new AtomicLong();
 
-	// The files-handlers fields.
-	static File plainTextFile;
-	static File cipherTextFile;
-	static File keyFile;
-	private static RandomAccessFile plainTextRAF;
-	private static RandomAccessFile cipherTextRFA;
-	private static RandomAccessFile keyRFA;
-	private static RandomAccessFile configRFA;
+	// File mode (viewA) components.
+	private JButton plainTextButton;
+	private JButton cipherTextButton;
+	private JButton keyButton;
+	private JButton encryptButton;
+	private JButton decryptButton;
+	private JButton verifyButton;
+	private JTextField plainTextField;
+	private JTextField cipherTextField;
+	private JTextField keyField;
 
-	@SuppressWarnings("unused")
+	// Text/LIVE mode (viewB) components.
+	private JButton otfPlainTextButton;
+	private JButton otfCipherTextButton;
+	private JButton otfKeyButton;
+	private JTextArea otfPlainText;
+	private JTextField otfCipherText;
+	private JTextField otfKeyText;
+	private JScrollPane otfPlainTextFrame;
+
+	// View switching state.
+	private boolean isViewA = false;
+	private JButton viewSwitcherButton;
+	private final List<JComponent> viewA = new LinkedList<>();
+	private final List<JComponent> viewB = new LinkedList<>();
+
 	public static void main(String[] args) {
-		Feistel.plainTextPath = "p.txt";
-		Feistel.cipherTextPath = "c.txt";
-		Feistel.keyPath = "k.txt";
+		String plainPath = "p.txt";
+		String cipherPath = "c.txt";
+		String keyPath = "k.txt";
 
-		// Automatic runner, used when all the parameters are given.
 		if (args.length == 4) {
 			automaticRunner(args[0], args[1], args[2], args[3]);
 			return;
 		}
-
-		// Semi-automatic runner, used when all the necessary files are given
-		// but not the desired action
 		if (args.length == 3) {
-			Feistel.plainTextPath = args[0];
-			Feistel.cipherTextPath = args[1];
-			Feistel.keyPath = args[2];
+			plainPath = args[0];
+			cipherPath = args[1];
+			keyPath = args[2];
 		}
 
-		plainTextFile = new File(Feistel.plainTextPath);
-		cipherTextFile = new File(Feistel.cipherTextPath);
-		keyFile = new File(Feistel.keyPath);
-
-		// Start the accessory objects.
-		rnd = new Random();
-		clipboard = new GuiUtils.ClipboardHandler();
-
-		// Start the GUI window.
-		FeistelMainGui gui = new FeistelMainGui();
+		final String p = plainPath;
+		final String c = cipherPath;
+		final String k = keyPath;
+		SwingUtilities.invokeLater(() -> new FeistelMainGui(p, c, k));
 	}
 
 	private static void automaticRunner(String textPath, String cipherPath, String keyPath, String configPath) {
-		Feistel.plainTextPath = textPath;
-		Feistel.cipherTextPath = cipherPath;
-		Feistel.keyPath = keyPath;
-		Feistel.configPath = configPath;
-
 		try {
-			// Start all the file-handlers for each of the required files.
-			plainTextRAF = new RandomAccessFile(Feistel.plainTextPath, "rw");
-			cipherTextRFA = new RandomAccessFile(Feistel.cipherTextPath, "rw");
-			keyRFA = new RandomAccessFile(Feistel.keyPath, "r");
-			configRFA = new RandomAccessFile(Feistel.configPath, "r");
+			byte[] key = Feistel.loadKey(keyPath);
+			List<String> lines = Files.readAllLines(Paths.get(configPath), StandardCharsets.UTF_8);
+			if (lines.isEmpty()) {
+				GuiUtils.PopUpMessages.errorMsg("Your file(s) are empty");
+				return;
+			}
+			String config = lines.get(0).trim().toLowerCase();
 
-			// Read the key and & mode from the files and close the streams.
-			keyRFA.read(Feistel.key);
-			keyRFA.close();
-			String config = configRFA.readLine().toLowerCase();
-			configRFA.close();
-
-			// Select and run the requested mode.
 			switch (config) {
 			case "encrypt":
-				Feistel.encryptFile(cipherTextRFA);
+				Feistel.encryptFile(textPath, cipherPath, key);
 				GuiUtils.PopUpMessages.encMsg(true);
 				break;
 			case "decrypt":
-				Feistel.decryptFile(plainTextRAF);
+				Feistel.decryptFile(cipherPath, textPath, key);
 				GuiUtils.PopUpMessages.decMsg(true);
 				break;
 			case "verify":
-				boolean verification = Feistel.verify();
-				GuiUtils.PopUpMessages.verifyMsg(verification);
+				GuiUtils.PopUpMessages.verifyMsg(Feistel.verify(textPath, cipherPath, key));
 				break;
 			default:
 				GuiUtils.PopUpMessages.errorMsg("Wrong configuration.");
 				break;
 			}
-
-			// Handle any errors the program might encounter
-		} catch (FileNotFoundException e) {
+		} catch (FileNotFoundException | NoSuchFileException e) {
 			GuiUtils.PopUpMessages.errorMsg("Some file(s) doesn't exist");
 		} catch (IOException e) {
-			GuiUtils.PopUpMessages.errorMsg("Can't read from file");
-		} catch (NullPointerException e) {
-			GuiUtils.PopUpMessages.errorMsg("Your file(s) are empty");
+			GuiUtils.PopUpMessages.errorMsg("Can't read/write file: " + e.getMessage());
 		} catch (IllegalArgumentException e) {
-			GuiUtils.PopUpMessages.errorMsg("Can't translate cipher-text to radix64");
+			GuiUtils.PopUpMessages.errorMsg(e.getMessage());
 		} catch (Exception e) {
-			// If we still have an unknown error this should catch it.
 			System.err.println("[Error] " + e.getMessage());
 			GuiUtils.PopUpMessages.errorMsg(e.getMessage());
-		} finally {
-			// Close all the the files streams.
-			try {
-				if (plainTextRAF != null)
-					plainTextRAF.close();
-				if (cipherTextRFA != null)
-					cipherTextRFA.close();
-				if (keyRFA != null)
-					keyRFA.close();
-				if (configRFA != null)
-					configRFA.close();
-			} catch (IOException e) {
-				GuiUtils.PopUpMessages.errorMsg("Can't close one or more file(s)");
-			}
 		}
 	}
 
-	private void resizeViewBComponentsBy(int addedWidth, int addedHeight) {
-		// Resize and position the buttons.
-		OTFplainTextButton.setSize(80, 120 + addedHeight);
-		OTFkeyButton.setLocation(10, 139 + addedHeight);
-		OTFcipherTextButton.setLocation(10, 174 + addedHeight);
-
-		// Resize and position the input fields.
-		OTFPlainTextFrame.setSize(320 + addedWidth, 120 + addedHeight);
-		OTFPlainText.setSize(320 + addedWidth, 120 + addedHeight);
-		OTFKeyText.setLocation(100, 140 + addedHeight);
-		OTFKeyText.setSize(320 + addedWidth, 25);
-		OTFCipherText.setLocation(100, 175 + addedHeight);
-		OTFCipherText.setSize(320 + addedWidth, 25);
-	}
-
-	private FeistelMainGui() {
-		// Setup the style.
+	private FeistelMainGui(String initialPlainPath, String initialCipherPath, String initialKeyPath) {
 		try {
 			GuiUtils.setWinSevenStyle();
 		} catch (GuiUtils.GuiException e) {
-			GuiUtils.PopUpMessages.errorMsg("can't display in Win7 style!");
+			GuiUtils.PopUpMessages.errorMsg("can't display in system style!");
 		}
 
-		// Adding all buttons and fields.
-		setupViewA();
+		panel = new JPanel(null);
+		setContentPane(panel);
+
+		setupViewA(initialPlainPath, initialCipherPath, initialKeyPath);
 		setupViewB();
 		setupViewSwitcher();
 		addButtonsToViews();
 
-		// Setup and center the window.
+		setSize(WINDOW_SIZE);
+		setMinimumSize(WINDOW_SIZE);
+		setResizable(!isViewA);
 		setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-		setLocation((GuiUtils.getScreenWidth() - getWidth()) / 2, (GuiUtils.getsScreenHeight() - getHeight()) / 2);
+		setLocation((GuiUtils.getScreenWidth() - getWidth()) / 2, (GuiUtils.getScreenHeight() - getHeight()) / 2);
+		GuiUtils.PopUpMessages.dialogParent = this;
 
-		// Starting the window.
-		panel = new JPanel();
-		add(panel);
-		setVisible(true);
-
-		addComponentListener(new ComponentAdapter() {
-			int AddedWidth;
-			int AddedHeight;
-
+		panel.addComponentListener(new ComponentAdapter() {
 			public void componentResized(ComponentEvent evt) {
-				AddedWidth = getWidth() - viewBSize.width;
-				AddedHeight = getHeight() - viewBSize.height;
-				resizeViewBComponentsBy(AddedWidth, AddedHeight);
+				layoutComponents();
 			}
 		});
+		addWindowListener(new WindowAdapter() {
+			@Override
+			public void windowClosing(WindowEvent e) {
+				liveExecutor.shutdownNow();
+			}
+		});
+
+		setVisible(true);
+		layoutComponents();
+	}
+
+	private void layoutComponents() {
+		int contentW = panel.getWidth();
+		int contentH = panel.getHeight();
+		if (contentW <= 0 || contentH <= 0) {
+			return;
+		}
+
+		int fullW = contentW - 2 * PAD;
+		viewSwitcherButton.setBounds(PAD, PAD, fullW, SWITCHER_HEIGHT);
+		int topY = PAD + SWITCHER_HEIGHT + GAP;
+
+		// File mode (viewA): 3 aligned label+field rows + 3 equal action buttons.
+		int fileFieldX = PAD + FILE_LABEL_WIDTH + GAP;
+		int fileFieldW = contentW - fileFieldX - PAD;
+		int rowStep = ROW_HEIGHT + GAP;
+		plainTextButton.setBounds(PAD, topY, FILE_LABEL_WIDTH, ROW_HEIGHT);
+		plainTextField.setBounds(fileFieldX, topY, fileFieldW, ROW_HEIGHT);
+		cipherTextButton.setBounds(PAD, topY + rowStep, FILE_LABEL_WIDTH, ROW_HEIGHT);
+		cipherTextField.setBounds(fileFieldX, topY + rowStep, fileFieldW, ROW_HEIGHT);
+		keyButton.setBounds(PAD, topY + 2 * rowStep, FILE_LABEL_WIDTH, ROW_HEIGHT);
+		keyField.setBounds(fileFieldX, topY + 2 * rowStep, fileFieldW, ROW_HEIGHT);
+
+		int actionY = topY + 3 * rowStep;
+		int actionH = contentH - actionY - PAD;
+		int btnW = (fullW - 2 * GAP) / 3;
+		int verifyX = PAD + 2 * (btnW + GAP);
+		encryptButton.setBounds(PAD, actionY, btnW, actionH);
+		decryptButton.setBounds(PAD + btnW + GAP, actionY, btnW, actionH);
+		verifyButton.setBounds(verifyX, actionY, contentW - verifyX - PAD, actionH);
+
+		// Text/LIVE mode (viewB): bottom 2 rows anchored to bottom, text area fills remaining space.
+		int liveFieldX = PAD + LIVE_LABEL_WIDTH + GAP;
+		int liveFieldW = contentW - liveFieldX - PAD;
+		int cipherY = contentH - PAD - ROW_HEIGHT;
+		int keyY = cipherY - GAP - ROW_HEIGHT;
+		int plainH = keyY - GAP - topY;
+		otfPlainTextButton.setBounds(PAD, topY, LIVE_LABEL_WIDTH, plainH);
+		otfPlainTextFrame.setBounds(liveFieldX, topY, liveFieldW, plainH);
+		otfKeyButton.setBounds(PAD, keyY, LIVE_LABEL_WIDTH, ROW_HEIGHT);
+		otfKeyText.setBounds(liveFieldX, keyY, liveFieldW, ROW_HEIGHT);
+		otfCipherTextButton.setBounds(PAD, cipherY, LIVE_LABEL_WIDTH, ROW_HEIGHT);
+		otfCipherText.setBounds(liveFieldX, cipherY, liveFieldW, ROW_HEIGHT);
 	}
 
 	private void viewSwitcher() {
-		// We changed view setting.
 		isViewA = !isViewA;
-
-		// Set resizing and sizes
 		setResizable(!isViewA);
-		if (isViewA) {
-			setMinimumSize(null);
-			setSize(viewASize.width, viewASize.height);
-		} else {
-			setMinimumSize(new Dimension(viewBSize.width, viewBSize.height));
-			setSize(viewBSize.width, viewBSize.height);
-		}
-		setLocation((GuiUtils.getScreenWidth() - getWidth()) / 2, (GuiUtils.getsScreenHeight() - getHeight()) / 2);
-
-		// Set the window title.
+		setMinimumSize(isViewA ? null : WINDOW_SIZE);
 		setTitle(getGuiTitle(isViewA));
-
-		// Reversing the 2 different views.
-		for (JComponent curComponent : viewA) {
-			curComponent.setVisible(isViewA);
-		}
-		for (JComponent curComponent : viewB) {
-			curComponent.setVisible(!isViewA);
-		}
-
-		// Change switcher tool-tip.
+		setViewVisible(viewA, isViewA);
+		setViewVisible(viewB, !isViewA);
+		viewSwitcherButton.setText(getSwitcherText(isViewA));
 		viewSwitcherButton.setToolTipText("switch to > " + getGuiTitle(!isViewA));
+		layoutComponents();
+	}
+
+	private static void setViewVisible(List<JComponent> components, boolean visible) {
+		for (JComponent component : components) {
+			component.setVisible(visible);
+		}
 	}
 
 	private void addButtonsToViews() {
-		// Add all viewA components.
-		viewA.add(plainTextButton);
-		plainTextButton.setVisible(isViewA);
-		viewA.add(cipherTextButton);
-		cipherTextButton.setVisible(isViewA);
-		viewA.add(keyButton);
-		keyButton.setVisible(isViewA);
-		viewA.add(encryptButton);
-		encryptButton.setVisible(isViewA);
-		viewA.add(decryptButton);
-		decryptButton.setVisible(isViewA);
-		viewA.add(verifyButton);
-		verifyButton.setVisible(isViewA);
-		viewA.add(plainTextField);
-		plainTextField.setVisible(isViewA);
-		viewA.add(cipherTextField);
-		cipherTextField.setVisible(isViewA);
-		viewA.add(keyField);
-		keyField.setVisible(isViewA);
+		Collections.addAll(viewA,
+				plainTextButton, cipherTextButton, keyButton,
+				encryptButton, decryptButton, verifyButton,
+				plainTextField, cipherTextField, keyField);
+		setViewVisible(viewA, isViewA);
 
-		// Add all viewB components.
-		viewB.add(OTFPlainTextFrame);
-		OTFPlainTextFrame.setVisible(!isViewA);
-		viewB.add(OTFKeyText);
-		OTFKeyText.setVisible(!isViewA);
-		viewB.add(OTFCipherText);
-		OTFCipherText.setVisible(!isViewA);
-		viewB.add(OTFplainTextButton);
-		OTFplainTextButton.setVisible(!isViewA);
-		viewB.add(OTFkeyButton);
-		OTFkeyButton.setVisible(!isViewA);
-		viewB.add(OTFcipherTextButton);
-		OTFcipherTextButton.setVisible(!isViewA);
+		Collections.addAll(viewB,
+				otfPlainTextFrame, otfKeyText, otfCipherText,
+				otfPlainTextButton, otfKeyButton, otfCipherTextButton);
+		setViewVisible(viewB, !isViewA);
 	}
 
 	private void setupViewSwitcher() {
-		// Setting the view switcher.
-		viewSwitcherButton = new JButton("<html><center><H6>@</H6></center></html>");
-		viewSwitcherButton.setLocation(0, 0);
-		viewSwitcherButton.setSize(13, 13);
+		viewSwitcherButton = new JButton(getSwitcherText(isViewA));
+		viewSwitcherButton.setFont(viewSwitcherButton.getFont().deriveFont(Font.BOLD));
 		viewSwitcherButton.setMargin(new Insets(0, 0, 0, 0));
 		viewSwitcherButton.setToolTipText("switch to > " + getGuiTitle(!isViewA));
-		viewSwitcherButton.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent event) {
-				viewSwitcher();
-			}
-		});
-		add(viewSwitcherButton);
+		viewSwitcherButton.addActionListener(event -> viewSwitcher());
+		panel.add(viewSwitcherButton);
 	}
 
-	private void setupViewA() {
-		setSize(viewASize.width, viewASize.height);
-		setResizable(false);
-
-		// Setup original title.
+	private void setupViewA(String initialPlainPath, String initialCipherPath, String initialKeyPath) {
 		setTitle(getGuiTitle(isViewA));
 
-		// Setting the plain-text loading button.
+		plainTextField = new JTextField(initialPlainPath);
+		cipherTextField = new JTextField(initialCipherPath);
+		keyField = new JTextField(initialKeyPath);
+
 		plainTextButton = new JButton("Plain-Text file:");
-		plainTextButton.setLocation(10, 10);
-		plainTextButton.setSize(150, 30);
-		plainTextButton.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent event) {
-				try {
-					plainTextFile = GuiUtils.fileSelector();
-					plainTextField.setText(plainTextFile.getAbsolutePath());
-					Feistel.plainTextPath = plainTextFile.getAbsolutePath();
-				} catch (Exception e) {
-				}
-			}
-		});
+		plainTextButton.addActionListener(event -> selectFile(plainTextField));
 
-		// Setting the cipher-text loading button.
 		cipherTextButton = new JButton("Cipher-Text file:");
-		cipherTextButton.setLocation(10, 50);
-		cipherTextButton.setSize(150, 30);
-		cipherTextButton.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent event) {
-				try {
-					cipherTextFile = GuiUtils.fileSelector();
-					cipherTextField.setText(cipherTextFile.getAbsolutePath());
-					Feistel.cipherTextPath = cipherTextFile.getAbsolutePath();
-				} catch (Exception e) {
-				}
-			}
-		});
+		cipherTextButton.addActionListener(event -> selectFile(cipherTextField));
 
-		// Setting the key loading button.
 		keyButton = new JButton("Key file:");
-		keyButton.setLocation(10, 90);
-		keyButton.setSize(150, 30);
-		keyButton.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent event) {
-				try {
-					keyFile = GuiUtils.fileSelector();
-					keyField.setText(keyFile.getAbsolutePath());
-					Feistel.keyPath = keyFile.getAbsolutePath();
-				} catch (Exception e) {
-				}
-			}
-		});
+		keyButton.addActionListener(event -> selectFile(keyField));
 
-		// Setting the ENCRYPT button.
+		CompoundBorder actionBorder = new CompoundBorder(new LineBorder(Color.BLACK), new EmptyBorder(0, 0, 0, 0));
 		encryptButton = new JButton("ENCRYPT");
-		encryptButton.setLocation(10, 130);
-		encryptButton.setSize(120, 70);
-		encryptButton.setBorder(new CompoundBorder(new LineBorder(Color.BLACK), new EmptyBorder(0, 0, 0, 0)));
-		encryptButton.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent event) {
-				encrypt();
-			}
+		encryptButton.setBorder(actionBorder);
+		encryptButton.addActionListener(event -> encrypt());
 
-		});
-
-		// Setting the DECRYPT button.
 		decryptButton = new JButton("DECRYPT");
-		decryptButton.setSize(120, 70);
-		decryptButton.setLocation(155, 130);
-		decryptButton.setBorder(new CompoundBorder(new LineBorder(Color.BLACK), new EmptyBorder(0, 0, 0, 0)));
-		decryptButton.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent event) {
-				decrypt();
-			}
-		});
+		decryptButton.setBorder(actionBorder);
+		decryptButton.addActionListener(event -> decrypt());
 
-		// Setting the VERIFY button.
 		verifyButton = new JButton("VERIFY");
-		verifyButton.setLocation(300, 130);
-		verifyButton.setSize(120, 70);
-		verifyButton.setBorder(new CompoundBorder(new LineBorder(Color.BLACK), new EmptyBorder(0, 0, 0, 0)));
-		verifyButton.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent event) {
-				verify();
-			}
-		});
+		verifyButton.setBorder(actionBorder);
+		verifyButton.addActionListener(event -> verify());
 
-		// Setting the plain-text field.
-		plainTextField = new JTextField(Feistel.plainTextPath);
-		plainTextField.setLocation(170, 13);
-		plainTextField.setSize(250, 25);
-		plainTextField.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent event) {
-				Feistel.plainTextPath = plainTextField.getText();
-			}
-		});
-
-		// Setting the cipher-text field.
-		cipherTextField = new JTextField(Feistel.cipherTextPath);
-		cipherTextField.setLocation(170, 53);
-		cipherTextField.setSize(250, 25);
-		cipherTextField.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent event) {
-				Feistel.cipherTextPath = cipherTextField.getText();
-			}
-		});
-
-		// Setting the key field.
-		keyField = new JTextField(Feistel.keyPath);
-		keyField.setLocation(170, 93);
-		keyField.setSize(250, 25);
-		keyField.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent event) {
-				Feistel.keyPath = keyField.getText();
-			}
-		});
-
-		// Adding all the buttons & fields.
-		add(plainTextButton);
-		add(cipherTextButton);
-		add(keyButton);
-		add(encryptButton);
-		add(decryptButton);
-		add(verifyButton);
-		add(plainTextField);
-		add(cipherTextField);
-		add(keyField);
-
+		panel.add(plainTextButton);
+		panel.add(cipherTextButton);
+		panel.add(keyButton);
+		panel.add(encryptButton);
+		panel.add(decryptButton);
+		panel.add(verifyButton);
+		panel.add(plainTextField);
+		panel.add(cipherTextField);
+		panel.add(keyField);
 	}
 
 	private void setupViewB() {
-		setResizable(!isViewA);
-		setMinimumSize(new Dimension(viewBSize.width, viewBSize.height));
-
-		// Setup original title.
 		setTitle(getGuiTitle(isViewA));
 
-		String buttonName;
-
-		// Setting the plain-text loading button.
-		buttonName = "<html><center><H4>type text:</H4><br><H5>or<br>click-to-paste</H5></center></html>";
-		OTFplainTextButton = new JButton(buttonName);
-		OTFplainTextButton.setLocation(10, 10);
-		OTFplainTextButton.setSize(80, 120);
-		OTFplainTextButton.setMargin(new Insets(0, 0, 0, 0));
-		OTFplainTextButton.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent event) {
-				try {
-					OTFPlainText.setText(clipboard.getClipboardContents());
-				} catch (GuiUtils.GuiException e) {
-					GuiUtils.PopUpMessages.errorMsg("Can't place text to clipboard.");
-				}
+		otfPlainTextButton = new JButton("<html><center>type text:<br><br>or<br>click-to-paste</center></html>");
+		otfPlainTextButton.setFont(otfPlainTextButton.getFont().deriveFont(Font.PLAIN));
+		otfPlainTextButton.setMargin(new Insets(0, 0, 0, 0));
+		otfPlainTextButton.addActionListener(event -> {
+			try {
+				otfPlainText.setText(clipboard.getClipboardContents());
+			} catch (GuiUtils.GuiException e) {
+				GuiUtils.PopUpMessages.errorMsg("Can't read text from clipboard.");
 			}
 		});
 
-		// Setting the random key button.
-		buttonName = "<html><center><H9>type key:<br>click-for-random</H9></center></html>";
-		OTFkeyButton = new JButton(buttonName);
-		OTFkeyButton.setLocation(10, 139);
-		OTFkeyButton.setSize(80, 27);
-		OTFkeyButton.setMargin(new Insets(0, 0, 0, 0));
-		OTFkeyButton.addActionListener(new ActionListener() {
-
-			public void actionPerformed(ActionEvent event) {
-				byte[] randomBytes = new byte[6];
-				rnd.nextBytes(randomBytes);
-
-				try {
-					randomBytes = Base64.getEncoder().encode(randomBytes);
-					OTFKeyText.setText(new String(randomBytes));
-					if (OTFPlainText.getText().isEmpty()) {
-						OTFCipherText.setText("");
-					} else {
-						String result = onTheFlyEncoding(OTFPlainText.getText(), OTFKeyText.getText());
-						OTFCipherText.setText(result);
-						result = null;
-					}
-				} catch (IllegalArgumentException e) {
-					GuiUtils.PopUpMessages.errorMsg("Can't translate cipher-text to radix64");
-				} catch (Exception e) {
-					GuiUtils.PopUpMessages.errorMsg("ERROR (103): " + e.getMessage());
-				}
-			}
+		otfKeyButton = new JButton("<html><center><font size='2'>type key:<br>click-for-random</font></center></html>");
+		otfKeyButton.setFont(otfKeyButton.getFont().deriveFont(Font.PLAIN));
+		otfKeyButton.setMargin(new Insets(0, 0, 0, 0));
+		otfKeyButton.addActionListener(event -> {
+			byte[] randomBytes = new byte[6];
+			rnd.nextBytes(randomBytes);
+			otfKeyText.setText(Base64.getEncoder().encodeToString(randomBytes));
 		});
 
-		// Setting the cipher-text loading button.
-		buttonName = "<html><center><H9>cipher text:<br>click-to-copy</H9></center></html>";
-		OTFcipherTextButton = new JButton(buttonName);
-		OTFcipherTextButton.setLocation(10, 174);
-		OTFcipherTextButton.setSize(80, 27);
-		OTFcipherTextButton.setMargin(new Insets(0, 0, 0, 0));
-		OTFcipherTextButton.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent event) {
-				clipboard.setClipboardContents(OTFCipherText.getText());
-			}
-		});
+		otfCipherTextButton = new JButton("<html><center><font size='2'>cipher text:<br>click-to-copy</font></center></html>");
+		otfCipherTextButton.setFont(otfCipherTextButton.getFont().deriveFont(Font.PLAIN));
+		otfCipherTextButton.setMargin(new Insets(0, 0, 0, 0));
+		otfCipherTextButton.addActionListener(event -> clipboard.setClipboardContents(otfCipherText.getText()));
 
-		// Setting the plain-text box.
-		OTFPlainText = new JTextArea();
-		OTFPlainText.setLineWrap(true);
-		OTFPlainTextFrame = new JScrollPane(OTFPlainText);
-		OTFPlainTextFrame.setLocation(100, 10);
-		OTFPlainTextFrame.setSize(320, 120);
-		Font orig = OTFPlainText.getFont();
-		OTFPlainText.setFont(new Font(orig.getFontName(), orig.getStyle(), 12));
-		OTFPlainText.addKeyListener(new KeyListener() {
+		otfPlainText = new JTextArea();
+		otfPlainText.setLineWrap(true);
+		otfPlainTextFrame = new JScrollPane(otfPlainText);
+		Font orig = otfPlainText.getFont();
+		otfPlainText.setFont(new Font(orig.getFontName(), orig.getStyle(), 12));
+		otfPlainText.addKeyListener(new KeyListener() {
 			public void keyPressed(KeyEvent e) {
-				// Check if CTRL+SHIFT were pressed.
 				if (e.isControlDown() && e.isShiftDown()) {
-					// Check for right or CTRL+SHIFT combo
 					if (e.getKeyLocation() == 3) {
-						OTFPlainText.setComponentOrientation(ComponentOrientation.RIGHT_TO_LEFT);
-						OTFPlainTextFrame.setComponentOrientation(ComponentOrientation.RIGHT_TO_LEFT);
+						otfPlainText.setComponentOrientation(ComponentOrientation.RIGHT_TO_LEFT);
+						otfPlainTextFrame.setComponentOrientation(ComponentOrientation.RIGHT_TO_LEFT);
 					} else if (e.getKeyLocation() == 2) {
-						OTFPlainText.setComponentOrientation(ComponentOrientation.LEFT_TO_RIGHT);
-						OTFPlainTextFrame.setComponentOrientation(ComponentOrientation.LEFT_TO_RIGHT);
+						otfPlainText.setComponentOrientation(ComponentOrientation.LEFT_TO_RIGHT);
+						otfPlainTextFrame.setComponentOrientation(ComponentOrientation.LEFT_TO_RIGHT);
 					}
-
 				}
 			}
 
@@ -540,233 +376,180 @@ public class FeistelMainGui extends JFrame {
 
 			public void keyReleased(KeyEvent e) {
 			}
-
 		});
-		OTFPlainText.getDocument().addDocumentListener(new DocumentListener() {
-			private void update() {
-				try {
-					String result = onTheFlyEncoding(OTFPlainText.getText(), OTFKeyText.getText());
-					OTFCipherText.setText(result);
-					result = null;
-				} catch (IllegalArgumentException e) {
-					GuiUtils.PopUpMessages.errorMsg("Can't translate cipher-text to radix64");
-				} catch (Exception e) {
-					GuiUtils.PopUpMessages.errorMsg("ERROR (104): " + e.getMessage());
-				}
-			}
+		otfPlainText.getDocument().addDocumentListener(liveUpdateListener("104"));
 
+		otfKeyText = new JTextField("Temp_Key");
+		((AbstractDocument) otfKeyText.getDocument()).setDocumentFilter(new Utf8ByteLimitFilter(8));
+		otfKeyText.getDocument().addDocumentListener(liveUpdateListener("105"));
+
+		otfCipherText = new JTextField();
+		otfCipherText.addActionListener(event -> {
+			try {
+				String result = onTheFlyDecoding(otfCipherText.getText(), otfKeyText.getText());
+				otfPlainText.setText(result);
+			} catch (IllegalArgumentException e) {
+				GuiUtils.PopUpMessages.errorMsg(e.getMessage());
+			} catch (Exception e) {
+				GuiUtils.PopUpMessages.errorMsg("ERROR (106): " + e.getMessage());
+			}
+		});
+
+		panel.add(otfPlainTextFrame);
+		panel.add(otfKeyText);
+		panel.add(otfCipherText);
+		panel.add(otfPlainTextButton);
+		panel.add(otfKeyButton);
+		panel.add(otfCipherTextButton);
+	}
+
+	private DocumentListener liveUpdateListener(String errorCode) {
+		return new DocumentListener() {
 			public void insertUpdate(DocumentEvent e) {
-				update();
+				scheduleLiveCipher(errorCode);
 			}
 
 			public void removeUpdate(DocumentEvent e) {
-				if (OTFPlainText.getText().isEmpty()) {
-					OTFCipherText.setText("");
-				} else {
-					update();
-				}
+				scheduleLiveCipher(errorCode);
 			}
 
 			public void changedUpdate(DocumentEvent e) {
-				if (OTFPlainText.getText().length() == 0) {
-					OTFCipherText.setText("");
-				} else {
-					update();
-				}
+				scheduleLiveCipher(errorCode);
 			}
-		});
+		};
+	}
 
-		// Setting the key field.
-		OTFKeyText = new JTextField("Temp_Key");
-		OTFKeyText.setLocation(100, 140);
-		OTFKeyText.setSize(320, 25);
-		OTFKeyText.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent event) {
-				try {
-					if (OTFKeyText.getText().toCharArray().length > 8) {
-						OTFKeyText.setText(OTFKeyText.getText(0, 8));
+	private void scheduleLiveCipher(String errorCode) {
+		String text = otfPlainText.getText();
+		String key = otfKeyText.getText();
+		long seq = liveSequence.incrementAndGet();
+		if (text.isEmpty()) {
+			otfCipherText.setText("");
+			return;
+		}
+		liveExecutor.execute(() -> {
+			try {
+				String encoded = onTheFlyEncoding(text, key);
+				SwingUtilities.invokeLater(() -> {
+					if (liveSequence.get() == seq) {
+						otfCipherText.setText(encoded);
 					}
-					if (OTFPlainText.getText().isEmpty()) {
-						OTFCipherText.setText("");
-					} else {
-						String result = onTheFlyEncoding(OTFPlainText.getText(), OTFKeyText.getText());
-						OTFCipherText.setText(result);
-						result = null;
+				});
+			} catch (Exception e) {
+				SwingUtilities.invokeLater(() -> {
+					if (liveSequence.get() == seq) {
+						GuiUtils.PopUpMessages.errorMsg("ERROR (" + errorCode + "): " + e.getMessage());
 					}
-				} catch (BadLocationException e) {
-				} catch (IllegalArgumentException e) {
-					GuiUtils.PopUpMessages.errorMsg("Can't translate cipher-text to radix64");
-				} catch (Exception e) {
-					GuiUtils.PopUpMessages.errorMsg("ERROR (105): " + e.getMessage());
-				}
+				});
 			}
 		});
+	}
 
-		// Setting the cipher-text field.
-		OTFCipherText = new JTextField();
-		OTFCipherText.setLocation(100, 175);
-		OTFCipherText.setSize(320, 25);
-		OTFCipherText.addActionListener(new ActionListener() {
-			public void actionPerformed(ActionEvent event) {
-				try {
-					String result = onTheFlyDecoding(OTFCipherText.getText(), OTFKeyText.getText());
-					OTFPlainText.setText(result);
-				} catch (IllegalArgumentException e) {
-					GuiUtils.PopUpMessages.errorMsg("Can't translate cipher-text to radix64");
-				} catch (Exception e) {
-					GuiUtils.PopUpMessages.errorMsg("ERROR (106): " + e.getMessage());
-				}
-			}
-		});
+	@FunctionalInterface
+	private interface FileAction {
+		void run() throws Exception;
+	}
 
-		// Adding all the buttons & fields.
-		add(OTFPlainTextFrame);
-		add(OTFKeyText);
-		add(OTFCipherText);
-		add(OTFplainTextButton);
-		add(OTFkeyButton);
-		add(OTFcipherTextButton);
+	private void runFileAction(FileAction action, String errorCode) {
+		try {
+			action.run();
+		} catch (FileNotFoundException | NoSuchFileException e) {
+			GuiUtils.PopUpMessages.errorMsg("Some file(s) doesn't exist");
+		} catch (IOException e) {
+			GuiUtils.PopUpMessages.errorMsg("Can't read/write file: " + e.getMessage());
+		} catch (IllegalArgumentException e) {
+			GuiUtils.PopUpMessages.errorMsg(e.getMessage());
+		} catch (Exception e) {
+			GuiUtils.PopUpMessages.errorMsg("ERROR (" + errorCode + "): " + e.getMessage());
+		}
 	}
 
 	private void encrypt() {
-		try {
-			updateFeistelFields();
-			Feistel.encryptFile(cipherTextRFA);
+		runFileAction(() -> {
+			byte[] key = Feistel.loadKey(keyField.getText());
+			Feistel.encryptFile(plainTextField.getText(), cipherTextField.getText(), key);
 			GuiUtils.PopUpMessages.encMsg(true);
-
-		} catch (FileNotFoundException e) {
-			GuiUtils.PopUpMessages.errorMsg("Some file(s) doesn't exist");
-		} catch (IOException e) {
-			GuiUtils.PopUpMessages.errorMsg("Can't read from file");
-		} catch (NullPointerException e) {
-			GuiUtils.PopUpMessages.errorMsg("Your file(s) are empty");
-		} catch (IllegalArgumentException e) {
-			GuiUtils.PopUpMessages.errorMsg("Can't translate cipher-text to radix64");
-		} catch (Exception e) {
-			GuiUtils.PopUpMessages.errorMsg("ERROR (100): " + e.getMessage());
-		} finally {
-			try {
-				closingStreams();
-			} catch (IOException e) {
-				GuiUtils.PopUpMessages.errorMsg("Can't read from file");
-			}
-		}
+		}, "100");
 	}
 
 	private void decrypt() {
-		try {
-			updateFeistelFields();
-			Feistel.decryptFile(plainTextRAF);
+		runFileAction(() -> {
+			byte[] key = Feistel.loadKey(keyField.getText());
+			Feistel.decryptFile(cipherTextField.getText(), plainTextField.getText(), key);
 			GuiUtils.PopUpMessages.decMsg(true);
-
-		} catch (FileNotFoundException e) {
-			GuiUtils.PopUpMessages.errorMsg("Some file(s) doesn't exist");
-		} catch (IOException e) {
-			GuiUtils.PopUpMessages.errorMsg("Can't read from file");
-		} catch (NullPointerException e) {
-			GuiUtils.PopUpMessages.errorMsg("Your file(s) are empty");
-		} catch (IllegalArgumentException e) {
-			GuiUtils.PopUpMessages.errorMsg("Can't translate cipher-text to radix64");
-		} catch (Exception e) {
-			GuiUtils.PopUpMessages.errorMsg("ERROR (101): " + e.getMessage());
-		} finally {
-			try {
-				closingStreams();
-			} catch (IOException e) {
-				GuiUtils.PopUpMessages.errorMsg("Can't read from file");
-			}
-		}
+		}, "101");
 	}
 
 	private void verify() {
-		try {
-			boolean result = Feistel.verify();
-			GuiUtils.PopUpMessages.verifyMsg(result);
+		runFileAction(() -> {
+			byte[] key = Feistel.loadKey(keyField.getText());
+			GuiUtils.PopUpMessages.verifyMsg(Feistel.verify(plainTextField.getText(), cipherTextField.getText(), key));
+		}, "102");
+	}
 
-		} catch (FileNotFoundException e) {
-			GuiUtils.PopUpMessages.errorMsg("Some file(s) doesn't exist");
-		} catch (IOException e) {
-			GuiUtils.PopUpMessages.errorMsg("Can't read from file");
-		} catch (NullPointerException e) {
-			GuiUtils.PopUpMessages.errorMsg("Your file(s) are empty");
-		} catch (IllegalArgumentException e) {
-			GuiUtils.PopUpMessages.errorMsg("Can't translate cipher-text to radix64");
-		} catch (Exception e) {
-			// If we still have an unknown error this should catch it.
-			GuiUtils.PopUpMessages.errorMsg("ERROR (102): " + e.getMessage());
-		} finally {
-			try {
-				closingStreams();
-			} catch (IOException e) {
-				GuiUtils.PopUpMessages.errorMsg("Can't read from file");
-			}
+	private void selectFile(JTextField field) {
+		File selected = GuiUtils.fileSelector();
+		if (selected != null) {
+			field.setText(selected.getAbsolutePath());
 		}
 	}
 
-	private void updateFeistelFields() throws FileNotFoundException, IOException {
-		Feistel.plainTextPath = plainTextFile.getAbsolutePath();
-		Feistel.cipherTextPath = cipherTextFile.getAbsolutePath();
-		Feistel.keyPath = keyFile.getAbsolutePath();
-		closingStreams();
-		plainTextRAF = new RandomAccessFile(plainTextFile, "rw");
-		cipherTextRFA = new RandomAccessFile(cipherTextFile, "rw");
-		keyRFA = new RandomAccessFile(keyFile, "r");
-		keyRFA.read(Feistel.key);
-		keyRFA.close();
-	}
-
-	private void closingStreams() throws IOException {
-		if (plainTextRAF != null) {
-			plainTextRAF.close();
+	private static byte[] normalizeKey(String key) {
+		byte[] keyBytes = key.getBytes(StandardCharsets.UTF_8);
+		if (keyBytes.length < 8) {
+			byte[] padded = new byte[8];
+			System.arraycopy(keyBytes, 0, padded, 0, keyBytes.length);
+			return padded;
 		}
-		if (cipherTextRFA != null) {
-			cipherTextRFA.close();
-		}
-		if (keyRFA != null) {
-			keyRFA.close();
-		}
+		return keyBytes;
 	}
 
 	private static String onTheFlyEncoding(String input, String key) {
-		byte[] plainTextBytes = input.getBytes();
-		byte[] keyBytes = key.getBytes();
-
-		// In case the key is less than 64 bits long.
-		if (keyBytes.length < 8) {
-			keyBytes = new byte[8];
-			System.arraycopy(key.getBytes(), 0, keyBytes, 0, key.getBytes().length);
-		}
-
-		// Encrypt the text.
-		byte[] cipherTextBytes = Feistel.encrypt(plainTextBytes, keyBytes);
-
-		// Convert the resulting byte to base64 text.
-		cipherTextBytes = Base64.getEncoder().encode(cipherTextBytes);
-
-		return new String(cipherTextBytes);
+		byte[] cipherTextBytes = Feistel.encrypt(input.getBytes(StandardCharsets.UTF_8), normalizeKey(key));
+		return Base64.getEncoder().encodeToString(cipherTextBytes);
 	}
 
-	private static String onTheFlyDecoding(String input, String key) throws IllegalArgumentException {
-		byte[] cipherTextBytes = input.getBytes();
-		byte[] keyBytes = key.getBytes();
-
-		// In case the key is less than 64 bits long.
-		if (keyBytes.length < 8) {
-			keyBytes = new byte[8];
-			System.arraycopy(key.getBytes(), 0, keyBytes, 0, key.getBytes().length);
-		}
-
-		// Convert the resulting byte to base64 text.
-		cipherTextBytes = Base64.getDecoder().decode(cipherTextBytes);
-
-		// Decipher the text.
-		byte[] plainTextBytes = Feistel.decrypt(cipherTextBytes, keyBytes);
-
-		// Return the deciphered text.
-		return new String(plainTextBytes);
+	private static String onTheFlyDecoding(String input, String key) {
+		byte[] cipherTextBytes = Base64.getDecoder().decode(input.getBytes(StandardCharsets.UTF_8));
+		return new String(Feistel.decrypt(cipherTextBytes, normalizeKey(key)), StandardCharsets.UTF_8);
 	}
 
 	private static String getGuiTitle(boolean state) {
 		return "Feistel " + (state ? "File" : "LIVE") + " Encrypter-Decrypter";
+	}
+
+	private static String getSwitcherText(boolean currentIsViewA) {
+		return "Switch to " + (currentIsViewA ? "Text" : "File") + " Encryption";
+	}
+
+	private static final class Utf8ByteLimitFilter extends DocumentFilter {
+		private final int maxBytes;
+
+		private Utf8ByteLimitFilter(int maxBytes) {
+			this.maxBytes = maxBytes;
+		}
+
+		@Override
+		public void insertString(FilterBypass fb, int offset, String string, AttributeSet attr)
+				throws BadLocationException {
+			if (string != null && fits(fb, offset, 0, string)) {
+				super.insertString(fb, offset, string, attr);
+			}
+		}
+
+		@Override
+		public void replace(FilterBypass fb, int offset, int length, String text, AttributeSet attrs)
+				throws BadLocationException {
+			if (text == null || fits(fb, offset, length, text)) {
+				super.replace(fb, offset, length, text, attrs);
+			}
+		}
+
+		private boolean fits(FilterBypass fb, int offset, int length, String replacement)
+				throws BadLocationException {
+			String current = fb.getDocument().getText(0, fb.getDocument().getLength());
+			String next = current.substring(0, offset) + replacement + current.substring(offset + length);
+			return next.getBytes(StandardCharsets.UTF_8).length <= maxBytes;
+		}
 	}
 }
