@@ -1,6 +1,8 @@
-<p align="center">
-  <img src="Assets/logo.png" alt="FeistelTwistBox logo">
-</p>
+<div align="center">
+
+![FeistelTwistBox logo](Assets/logo.png)
+
+</div>
 
 <h1 align="center">FeistelTwistBox</h1>
 
